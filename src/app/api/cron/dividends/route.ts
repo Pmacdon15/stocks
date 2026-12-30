@@ -1,6 +1,6 @@
 import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
-import { getCompanyDetails, getStockPrice } from "@/dal/market-data";
+import { getCompanyDetails, getTradePrice } from "@/dal/market-data";
 import {
   addDividendDb,
   getAllOwnedStocksWithUsers,
@@ -9,8 +9,9 @@ import {
 } from "@/db/queries";
 
 export async function GET(request: Request) {
+  const cronSecret = process.env.CRON_SECRET;
   const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
     return new Response("Unauthorized", { status: 401 });
   }
 
@@ -24,7 +25,7 @@ export async function GET(request: Request) {
     for (const symbol of uniqueSymbols) {
       try {
         const [price, details] = await Promise.all([
-          getStockPrice(symbol),
+          getTradePrice(symbol),
           getCompanyDetails(symbol),
         ]);
         stockData[symbol] = {

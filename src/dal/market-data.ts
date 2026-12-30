@@ -19,7 +19,7 @@ export async function getStockPrice(symbol: string): Promise<number> {
 
   try {
     const res = await fetch(
-      `${BASE_URL}/quote?symbol=${symbol}&token=${FINNHUB_API_KEY}`,
+      `${BASE_URL}/quote?symbol=${encodeURIComponent(symbol)}&token=${FINNHUB_API_KEY}`,
     );
 
     if (!res.ok) throw new Error("Failed to fetch stock price");
@@ -31,6 +31,31 @@ export async function getStockPrice(symbol: string): Promise<number> {
   } catch (e) {
     console.error(e);
     return Number((Math.random() * 100 + 50).toFixed(2)); // Fallback for dev without keys
+  }
+}
+
+/**
+ * Live price used when money changes hands (trades, dividends). Unlike
+ * getStockPrice it never falls back to a made-up price when a real data
+ * source is configured: it returns null so the caller can refuse.
+ */
+export async function getTradePrice(symbol: string): Promise<number | null> {
+  if (!FINNHUB_API_KEY) return getStockPrice(symbol);
+
+  try {
+    const res = await fetch(
+      `${BASE_URL}/quote?symbol=${encodeURIComponent(symbol)}&token=${FINNHUB_API_KEY}`,
+    );
+    if (!res.ok) return null;
+
+    const data = await res.json();
+    const price = Number(data?.c);
+    if (!Number.isFinite(price) || price <= 0) return null;
+
+    return price;
+  } catch (e) {
+    console.error(e);
+    return null;
   }
 }
 
@@ -47,7 +72,7 @@ export async function getStockQuote(symbol: string): Promise<{ price: number; ch
 
   try {
     const res = await fetch(
-      `${BASE_URL}/quote?symbol=${symbol}&token=${FINNHUB_API_KEY}`,
+      `${BASE_URL}/quote?symbol=${encodeURIComponent(symbol)}&token=${FINNHUB_API_KEY}`,
     );
 
     if (!res.ok) throw new Error("Failed to fetch stock quote");
@@ -91,7 +116,7 @@ export async function searchMarketStocks(query: string) {
 
   try {
     const res = await fetch(
-      `${BASE_URL}/search?q=${query}&token=${FINNHUB_API_KEY}`,
+      `${BASE_URL}/search?q=${encodeURIComponent(query)}&token=${FINNHUB_API_KEY}`,
     );
 
     if (!res.ok) throw new Error("Failed to fetch assets");
@@ -207,11 +232,11 @@ export async function getCompanyDetails(symbol: string) {
   try {
     const [profileRes, metricRes] = await Promise.all([
       fetch(
-        `${BASE_URL}/stock/profile2?symbol=${symbol}&token=${FINNHUB_API_KEY}`,
+        `${BASE_URL}/stock/profile2?symbol=${encodeURIComponent(symbol)}&token=${FINNHUB_API_KEY}`,
         { next: { revalidate: 86400 } },
       ),
       fetch(
-        `${BASE_URL}/stock/metric?symbol=${symbol}&metric=all&token=${FINNHUB_API_KEY}`,
+        `${BASE_URL}/stock/metric?symbol=${encodeURIComponent(symbol)}&metric=all&token=${FINNHUB_API_KEY}`,
         { next: { revalidate: 86400 } },
       ),
     ]);
