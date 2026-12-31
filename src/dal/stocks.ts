@@ -9,7 +9,12 @@ import {
   getUserFollowedStocks,
   unfollowStockDb,
 } from "@/db/queries";
-import { getStockPrice } from "./market-data";
+import {
+  isTradeType,
+  isValidShareCount,
+  isValidSymbol,
+} from "@/lib/validation";
+import { getTradePrice } from "./market-data";
 import { getAuthUser } from "./user";
 
 export async function getHistory(page: number = 1, limit: number = 20, search?: string, timezone: string = 'UTC') {
@@ -42,6 +47,10 @@ export async function followStock(symbol: string) {
     return errAsync({
       reason: "Unauthorized",
     } as const);
+  if (!isValidSymbol(symbol))
+    return errAsync({
+      reason: "Invalid stock symbol",
+    } as const);
   const followLimit = has({ feature: "follow_10_stocks" })
     ? 10
     : has({ feature: "follow_20_stocks" })
@@ -51,7 +60,7 @@ export async function followStock(symbol: string) {
     const followed = await getUserFollowedStocks(userId);
     if (followed.length >= followLimit) {
       return errAsync({
-        reason: "You can only follow up to 10 stocks.",
+        reason: `You can only follow up to ${followLimit} stocks.`,
       } as const);
     }
     const result = await followStockDb(userId, symbol);
@@ -69,6 +78,10 @@ export async function unfollowStock(symbol: string) {
   if (!userId)
     return errAsync({
       reason: "Unauthorized",
+    } as const);
+  if (!isValidSymbol(symbol))
+    return errAsync({
+      reason: "Invalid stock symbol",
     } as const);
 
   try {
@@ -102,6 +115,14 @@ export async function tradeStock(
 ) {
   const { userId, has } = await auth.protect();
   if (!userId) return errAsync({ reason: "Unauthorized" } as const);
+  if (!isValidSymbol(symbol))
+    return errAsync({ reason: "Invalid stock symbol" } as const);
+  if (!isValidShareCount(shares))
+    return errAsync({
+      reason: "Shares must be a positive whole number",
+    } as const);
+  if (!isTradeType(type))
+    return errAsync({ reason: "Invalid trade type" } as const);
   const stockLimit = has({ feature: "trade_10_stocks" })
     ? 10
     : has({ feature: "trade_20_stocks" })
@@ -111,25 +132,34 @@ export async function tradeStock(
   try {
     const user = await getAuthUser();
     if (!user) return errAsync({ reason: "User not found" } as const);
-    const amountOfStocks = await getUserAmountOfStocksDb(user.clerk_id);
-    if (amountOfStocks >= stockLimit) {
+    const owned = await getOwnedStocks(userId);
+    const stock = owned.find((s) => s.symbol === symbol);
+
+    // The holdings limit only applies to opening a new position; selling or
+    // adding to a stock you already hold is always allowed.
+    if (type === "BUY" && !stock) {
+      const amountOfStocks = await getUserAmountOfStocksDb(user.clerk_id);
+      if (amountOfStocks >= stockLimit) {
+        return errAsync({
+          reason: `Your stock limit is ${stockLimit}, you have ${amountOfStocks}`,
+        } as const);
+      }
+    }
+
+    const currentPrice = await getTradePrice(symbol);
+    if (currentPrice === null) {
       return errAsync({
-        reason: `Your stock limit is ${stockLimit}, you have ${amountOfStocks}`,
+        reason: "Price unavailable for this stock right now",
       } as const);
     }
-    const currentPrice = await getStockPrice(symbol);
     const totalCost = shares * currentPrice;
 
     if (type === "BUY") {
       if (Number(user.balance) < totalCost) {
         return errAsync({ reason: "Insufficient funds" } as const);
       }
-    } else {
-      const owned = await getOwnedStocks(userId);
-      const stock = owned.find((s) => s.symbol === symbol);
-      if (!stock || stock.shares < shares) {
-        return errAsync({ reason: "Not enough shares to sell" } as const);
-      }
+    } else if (!stock || stock.shares < shares) {
+      return errAsync({ reason: "Not enough shares to sell" } as const);
     }
 
     await executeTradeDb(userId, symbol, shares, currentPrice, type);
